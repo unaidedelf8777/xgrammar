@@ -7,6 +7,7 @@
 
 #include <picojson.h>
 
+#include <algorithm>
 #include <array>
 #include <memory>
 #include <optional>
@@ -298,13 +299,17 @@ TokenizerInfo::Impl::Impl(
   };
   std::sort(sorted_decoded_vocab_.begin(), sorted_decoded_vocab_.end(), f_compare_token);
 
+  BuildDerivedTables();
+}
+
+void TokenizerInfo::Impl::BuildDerivedTables() {
   token_id_to_sorted_vocab_index_.assign(vocab_size_, -1);
   for (int32_t i = 0; i < static_cast<int32_t>(sorted_decoded_vocab_.size()); ++i) {
     token_id_to_sorted_vocab_index_[sorted_decoded_vocab_[i].first] = i;
   }
 
   // The value means: the subtree is [i, trie_subtree_nodes_range[i]).
-  trie_subtree_nodes_range_.resize(sorted_decoded_vocab_.size(), 0);
+  trie_subtree_nodes_range_.assign(sorted_decoded_vocab_.size(), 0);
   std::stack<std::pair<std::string, int32_t>> prefix_stack;
   for (size_t i = 0; i < sorted_decoded_vocab_.size(); ++i) {
     const auto& token = sorted_decoded_vocab_[i].second;
@@ -320,6 +325,25 @@ TokenizerInfo::Impl::Impl(
     trie_subtree_nodes_range_[top_pair.second] = sorted_decoded_vocab_.size();
     prefix_stack.pop();
   }
+
+  first_char_range_starts_.assign(257, static_cast<int32_t>(sorted_decoded_vocab_.size()));
+  int32_t matched_size = 0;
+  auto f_compare_token = [](const std::pair<int32_t, std::string>& a,
+                            const std::pair<int32_t, std::string>& b) {
+    return a.second < b.second;
+  };
+  for (int32_t c = 0; c < 256; ++c) {
+    matched_size =
+        std::lower_bound(
+            sorted_decoded_vocab_.begin() + matched_size,
+            sorted_decoded_vocab_.end(),
+            std::make_pair(0, std::string(1, static_cast<uint8_t>(c))),
+            f_compare_token
+        ) -
+        sorted_decoded_vocab_.begin();
+    first_char_range_starts_[c] = matched_size;
+  }
+  first_char_range_starts_[256] = static_cast<int32_t>(sorted_decoded_vocab_.size());
 }
 
 std::string TokenizerInfo::Impl::DumpMetadata() const {
@@ -499,6 +523,7 @@ std::variant<TokenizerInfo, SerializationError> TokenizerInfo::DeserializeJSON(
   if (auto err = AutoDeserializeJSON(&tokenizer_info, json_string, true, "TokenizerInfo")) {
     return err.value();
   }
+  tokenizer_info.ImplPtr()->BuildDerivedTables();
   return tokenizer_info;
 }
 

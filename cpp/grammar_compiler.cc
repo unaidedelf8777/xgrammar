@@ -364,23 +364,13 @@ std::pair<bool, bool> GrammarMatcherForTokenMaskCache::IsTokenPassLookaheadAsser
   return {accepted, can_reach_end};
 }
 
-// Comparator for std::pair<int32_t, std::string> based on the string value.
-class IntStringPairComparator {
- public:
-  bool operator()(
-      const std::pair<int32_t, std::string>& lhs, const std::pair<int32_t, std::string>& rhs
-  ) const {
-    return lhs.second < rhs.second;
-  }
-};
-
 int GetPossibleTokenIntervals(
     const std::vector<std::pair<int32_t, std::string>>& sorted_decoded_vocab,
+    const std::vector<int32_t>& first_char_range_starts,
     const std::bitset<256>& first_char_mask,
     std::vector<std::pair<int32_t, int32_t>>& possible_intervals
 ) {
   int possible_token_num = 0;
-  int matched_size = 0;
   int last_interval_end = -1;
   for (int32_t i = 0; i < 256; i++) {
     if (first_char_mask[i]) {
@@ -389,39 +379,18 @@ int GetPossibleTokenIntervals(
       }
     } else {
       if (last_interval_end != -1) {
-        int32_t interval_left_end =
-            std::lower_bound(
-                sorted_decoded_vocab.begin() + matched_size,
-                sorted_decoded_vocab.end(),
-                std::make_pair(0, std::string(1, static_cast<uint8_t>(last_interval_end))),
-                IntStringPairComparator()
-            ) -
-            sorted_decoded_vocab.begin();
-        int32_t interval_right_end = std::lower_bound(
-                                         sorted_decoded_vocab.begin() + interval_left_end,
-                                         sorted_decoded_vocab.end(),
-                                         std::make_pair(0, std::string(1, static_cast<uint8_t>(i))),
-                                         IntStringPairComparator()
-                                     ) -
-                                     sorted_decoded_vocab.begin();
+        int32_t interval_left_end = first_char_range_starts[last_interval_end];
+        int32_t interval_right_end = first_char_range_starts[i];
         possible_intervals.emplace_back(interval_left_end, interval_right_end);
         possible_token_num += interval_right_end - interval_left_end;
         last_interval_end = -1;
-        matched_size = interval_right_end;
       }
     }
   }
 
   if (last_interval_end != -1) {
     // If the last interval is not closed, we need to close it.
-    int32_t interval_left_end =
-        std::lower_bound(
-            sorted_decoded_vocab.begin() + matched_size,
-            sorted_decoded_vocab.end(),
-            std::make_pair(0, std::string(1, static_cast<uint8_t>(last_interval_end))),
-            IntStringPairComparator()
-        ) -
-        sorted_decoded_vocab.begin();
+    int32_t interval_left_end = first_char_range_starts[last_interval_end];
     possible_intervals.emplace_back(interval_left_end, sorted_decoded_vocab.size());
     possible_token_num += sorted_decoded_vocab.size() - interval_left_end;
   }
@@ -499,8 +468,12 @@ bool GrammarMatcherForTokenMaskCache::GetTokenMaskWithFirstCharacterCheck(
   const auto& subtree_nodes_range = tokenizer_info_.GetTrieSubtreeNodesRange();
   // the pair (a, b) means [a, b). Intialize the possible intervals.
   std::vector<std::pair<int32_t, int32_t>> possible_intervals;
-  int possible_token_num =
-      GetPossibleTokenIntervals(sorted_decoded_vocab, first_char_mask, possible_intervals);
+  int possible_token_num = GetPossibleTokenIntervals(
+      sorted_decoded_vocab,
+      tokenizer_info_.ImplPtr()->GetFirstCharRangeStarts(),
+      first_char_mask,
+      possible_intervals
+  );
 
   // Check if the type of the mask can be rejected.
   tmp_accepted_indices_.reserve(possible_token_num);
