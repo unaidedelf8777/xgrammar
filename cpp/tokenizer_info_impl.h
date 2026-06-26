@@ -39,6 +39,10 @@ class TokenizerInfo::Impl {
   const std::vector<int32_t>& GetTokenIdToSortedVocabIndex() const {
     return token_id_to_sorted_vocab_index_;
   }
+  const std::vector<int32_t>& GetFirstCharRangeStarts() const { return first_char_range_starts_; }
+
+  /*! \brief Rebuild derived lookup tables after construction or deserialization. */
+  void BuildDerivedTables();
 
   std::string DumpMetadata() const;
   picojson::value DumpMetadataValue() const;
@@ -79,6 +83,9 @@ class TokenizerInfo::Impl {
   std::vector<int32_t> special_token_ids_;
   /*! \brief Reverse mapping: token_id -> index in sorted_decoded_vocab_. -1 if not present. */
   std::vector<int32_t> token_id_to_sorted_vocab_index_;
+  /*! \brief first_char_range_starts_[c] is the first sorted vocab index whose token is >= c.
+   * first_char_range_starts_[256] is sorted_decoded_vocab_.size(). */
+  std::vector<int32_t> first_char_range_starts_;
 
   /*!
    * \brief The tokens used to detect stop tokens from the vocabulary.
